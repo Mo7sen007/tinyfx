@@ -21,6 +21,32 @@ use anyhow::Result;
 use notify::{Event, RecursiveMode, Watcher, recommended_watcher};
 use tokio::sync::broadcast;
 
+/// Normalise a path for comparison.
+///
+/// Windows exposes the same file as `\\?\C:\dir\file` (from `canonicalize`) and
+/// `C:\dir\file` (from directory-change notifications). Strip the verbatim
+/// prefix and fold case so both spellings compare equal.
+fn normalize_path(path: &std::path::Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        let stripped = match raw.strip_prefix(r"\\?\") {
+            // `\\?\UNC\server\share` is the verbatim form of `\\server\share`.
+            Some(rest) => match rest.strip_prefix(r"UNC\") {
+                Some(unc) => format!(r"\\{}", unc),
+                None => rest.to_string(),
+            },
+            None => raw.to_string(),
+        };
+        return PathBuf::from(stripped.to_lowercase());
+    }
+
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
 /// Watch the TinyFX source tree for file-system changes.
 ///
 /// On first change a 100 ms debounce window is opened to coalesce rapid
@@ -49,6 +75,12 @@ pub async fn watch(config: &config::Config, tx: broadcast::Sender<()>) -> Result
     let out_dir =
         std::fs::canonicalize(&config.out_dir).unwrap_or_else(|_| cwd.join(&config.out_dir));
 
+    // Windows reports paths in several spellings (`\\?\C:\...` from
+    // `canonicalize`, `C:\...` from some backends). Compare on a normalised
+    // form so the ignore rules match regardless of which form arrives.
+    let gen_file_norm = normalize_path(&gen_file);
+    let out_dir_norm = normalize_path(&out_dir);
+
     let mut watcher = recommended_watcher(move |res: notify::Result<Event>| {
         if let Ok(ev) = res {
             // Ignore events that are just Access (Reads) to avoid unnecessary triggers
@@ -58,12 +90,12 @@ pub async fn watch(config: &config::Config, tx: broadcast::Sender<()>) -> Result
 
             let mut ignore = false;
             for p in &ev.paths {
-                // p from notify is usually absolute
-                if p == &gen_file {
+                let p_norm = normalize_path(p);
+                if p_norm == gen_file_norm {
                     ignore = true;
                     break;
                 }
-                if p.starts_with(&out_dir) {
+                if p_norm.starts_with(&out_dir_norm) {
                     ignore = true;
                     break;
                 }

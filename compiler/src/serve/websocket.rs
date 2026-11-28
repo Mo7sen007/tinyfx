@@ -27,9 +27,9 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 /// # Errors
 /// Returns an error when the TCP listener cannot bind or when accepting a new
 /// socket connection fails.
-pub async fn run(tx: broadcast::Sender<()>) -> Result<()> {
-    let addr = "127.0.0.1:3001";
-    let listener = TcpListener::bind(addr).await?;
+pub async fn run(tx: broadcast::Sender<()>, port: u16) -> Result<()> {
+    let addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&addr).await?;
     println!("[tinyfx] WebSocket HMR at ws://{addr}");
 
     while let Ok((stream, _)) = listener.accept().await {
@@ -51,18 +51,13 @@ async fn handle_client(stream: tokio::net::TcpStream, mut receiver: broadcast::R
 
     let (mut sink, _stream) = websocket.split();
 
-    loop {
-        match receiver.recv().await {
-            Ok(()) => {
-                if sink
-                    .send(Message::Text("reload".to_string().into()))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            Err(_) => break,
+    while let Ok(()) = receiver.recv().await {
+        if sink
+            .send(Message::Text("reload".to_string().into()))
+            .await
+            .is_err()
+        {
+            break;
         }
     }
 }

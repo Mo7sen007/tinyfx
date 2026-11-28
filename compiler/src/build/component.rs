@@ -21,7 +21,7 @@ use std::sync::OnceLock;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 
-use super::codegen::{LoopSource, detect_value_kind};
+use super::codegen::{LoopSource, detect_value_kind, warn};
 use super::conditional::{IfSite, parse_if_blocks};
 use super::dependency_graph::DependencyGraph;
 use super::each::{EachSite, parse_each_blocks};
@@ -81,22 +81,22 @@ pub fn build_component_registry(
         }
 
         if !is_dynamic && script_path.exists() {
-            eprintln!(
-                "warning: component '{}' has '{}' but is not marked tinyfx-dynamic\n  → add tinyfx-dynamic to the template root or remove the TypeScript file",
+            warn(&format!(
+                "component '{}' has '{}' but is not marked tinyfx-dynamic\n  → add tinyfx-dynamic to the template root or remove the TypeScript file",
                 component_meta.name,
                 script_path.display()
-            );
+            ));
         }
 
-        if !is_dynamic && has_directive_markup(&raw_html) {
-            eprintln!(
-                "warning: component '{}' has directive sites but no dynamic components\n  were found in its HTML\n  → ensure {} has tinyfx-dynamic on its root element",
+        if !is_dynamic && has_directive_markup(raw_html) {
+            warn(&format!(
+                "component '{}' has directive sites but no dynamic components were found in its HTML\n  → ensure {} has tinyfx-dynamic on its root element",
                 component_meta.name,
                 component_path
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or("component template")
-            );
+            ));
         }
 
         if is_dynamic {
@@ -177,14 +177,21 @@ pub fn expand_component_tags(
         let open_tag = &expanded_html[component_span.open_start..component_span.open_end];
         let slot_content =
             expanded_html[component_span.open_end..component_span.close_start].to_string();
-        let attrs = parse_attrs(open_tag)?;
-        let Some(component_name) = attrs.get("name") else {
+        let mut attrs = parse_attrs(open_tag)?;
+        // `data-tfx-name` is the canonical slot filled in by PascalCase
+        // normalisation. Hand-written `<component name="Button">` still resolves
+        // through the fallback, but a user attribute called `name` can no longer
+        // shadow the lookup key.
+        let component_name = attrs
+            .remove("data-tfx-name")
+            .or_else(|| attrs.get("name").cloned());
+        let Some(component_name) = component_name else {
             bail!(
                 "component tag is missing a 'name' attribute\n  → use <component name=\"Button\">...</component>"
             );
         };
 
-        let Some(component) = component_registry.get(component_name) else {
+        let Some(component) = component_registry.get(&component_name) else {
             break;
         };
 
@@ -206,12 +213,15 @@ pub fn expand_component_tags(
 }
 
 fn normalize_component_tags(input: &str) -> String {
+    // The resolved component name goes into a reserved attribute. Using `name`
+    // here would collide with a user attribute of the same name: `<Card name="B">`
+    // would overwrite the lookup key and the tag would never expand.
     let normalized = pascal_self_closing_tag_re()
         .replace_all(input, |captures: &regex::Captures| {
             let component_name = captures.get(1).map(|m| m.as_str()).unwrap_or_default();
             let attrs = normalized_attrs(captures.get(2).map(|m| m.as_str()).unwrap_or_default());
             format!(
-                "<component name=\"{}\"{}></component>",
+                "<component data-tfx-name=\"{}\"{}></component>",
                 component_name, attrs
             )
         })
@@ -221,7 +231,7 @@ fn normalize_component_tags(input: &str) -> String {
         .replace_all(&normalized, |captures: &regex::Captures| {
             let component_name = captures.get(1).map(|m| m.as_str()).unwrap_or_default();
             let attrs = normalized_attrs(captures.get(2).map(|m| m.as_str()).unwrap_or_default());
-            format!("<component name=\"{}\"{}>", component_name, attrs)
+            format!("<component data-tfx-name=\"{}\"{}>", component_name, attrs)
         })
         .to_string();
 
@@ -297,12 +307,12 @@ fn find_component_span(html: &str) -> Option<ComponentSpan> {
         let next_close = html[position..].find("</component>");
         let close_relative = next_close?;
 
-        if let Some(open_relative) = next_open {
-            if open_relative < close_relative {
-                depth += 1;
-                position += open_relative + "<component".len();
-                continue;
-            }
+        if let Some(open_relative) = next_open
+            && open_relative < close_relative
+        {
+            depth += 1;
+            position += open_relative + "<component".len();
+            continue;
         }
 
         depth = depth.saturating_sub(1);
@@ -543,7 +553,6 @@ fn member_visibility_re() -> &'static Regex {
     })
 }
 
-
 fn first_identifier(expr: &str) -> Option<String> {
     let trimmed = expr.trim();
     let mut out = String::new();
@@ -607,6 +616,39 @@ mod tests {
 
         assert!(result.contains("<button>primaryGo</button>"));
         assert!(!result.contains("<Button"));
+    }
+
+    #[test]
+    fn user_name_attribute_does_not_shadow_component_lookup() {
+        let mut component_registry = HashMap::new();
+        component_registry.insert(
+            "Greeting".to_string(),
+            static_component("Greeting", r#"<h2>Hello, <span>{{name}}</span>!</h2>"#),
+        );
+
+        let result = expand_component_tags(r#"<Greeting name="World" />"#, &component_registry)
+            .expect("a user `name` attribute must not break expansion");
+
+        assert!(result.contains("<h2>Hello, <span>World</span>!</h2>"));
+        assert!(!result.contains("<component"));
+        assert!(!result.contains("data-tfx-name"));
+    }
+
+    #[test]
+    fn explicit_component_name_attribute_still_resolves() {
+        let mut component_registry = HashMap::new();
+        component_registry.insert(
+            "Button".to_string(),
+            static_component("Button", r#"<button>{{label}}</button>"#),
+        );
+
+        let result = expand_component_tags(
+            r#"<component name="Button" label="Save"></component>"#,
+            &component_registry,
+        )
+        .expect("hand-written canonical tags must keep working");
+
+        assert!(result.contains("<button>Save</button>"));
     }
 
     #[test]

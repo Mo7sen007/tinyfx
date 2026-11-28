@@ -14,9 +14,10 @@
 //! - It does not perform directive-specific validation
 //! - It does not emit full page glue by itself
 
+use std::io::IsTerminal;
 use std::sync::OnceLock;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use regex::Regex;
 
 /// Classifies an expression as signal-backed (`foo()`) or plain (`foo`).
@@ -57,6 +58,22 @@ impl DirectiveContext {
     }
 }
 
+/// Print a compiler warning. Uses yellow terminal color when stderr is a TTY.
+///
+/// Colour is skipped when `NO_COLOR` is set and on Windows, where legacy
+/// consoles render raw escape sequences unless virtual-terminal processing has
+/// been explicitly enabled.
+pub fn warn(message: &str) {
+    let use_color =
+        !cfg!(windows) && std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal();
+
+    if use_color {
+        eprintln!("\x1b[33mwarning\x1b[0m: {}", message);
+    } else {
+        eprintln!("warning: {}", message);
+    }
+}
+
 /// Generates a deterministic site identifier.
 ///
 /// Takes the page name, directive name, and zero-based index and returns a
@@ -72,10 +89,9 @@ pub fn site_id(page_name: &str, directive: &str, index: usize) -> String {
 /// [`ValueKind::Plain`].
 pub fn detect_value_kind(expr: &str) -> ValueKind {
     let trimmed = expr.trim();
-    if trimmed.ends_with("()") {
-        ValueKind::Signal(trimmed[..trimmed.len() - 2].trim().to_string())
-    } else {
-        ValueKind::Plain(trimmed.to_string())
+    match trimmed.strip_suffix("()") {
+        Some(name) => ValueKind::Signal(name.trim().to_string()),
+        None => ValueKind::Plain(trimmed.to_string()),
     }
 }
 
@@ -144,9 +160,8 @@ pub fn qualify_expr(expr: &str, module_alias: &str) -> String {
     }
 
     // Signal call - "posts()" -> "PageModule0.posts()".
-    if trimmed.ends_with("()") {
-        let name = trimmed[..trimmed.len() - 2].trim();
-        return format!("{}.{}()", module_alias, name);
+    if let Some(name) = trimmed.strip_suffix("()") {
+        return format!("{}.{}()", module_alias, name.trim());
     }
 
     // Plain identifier - "posts" -> "PageModule0.posts".
@@ -190,9 +205,24 @@ fn parse_positive_int(input: &str) -> Result<usize> {
 }
 
 /// Shared `{{...}}` capturing regex used by the `each` and `each_codegen` modules.
+/// Regex matching a double-brace binding: `{{expr}}`.
+///
+/// Used for escaped text output. Triple-brace bindings must be matched (and
+/// masked) first — see [`triple_mustache_re`] — because this pattern would
+/// otherwise capture `{expr` from `{{{expr}}}`.
 pub fn mustache_capture_re() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| Regex::new(r#"\{\{\s*([^}]+)\s*\}\}"#).expect("valid mustache regex"))
+}
+
+/// Regex matching a triple-brace binding: `{{{expr}}}`.
+///
+/// Renders the value as HTML instead of escaped text.
+pub fn triple_mustache_re() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"\{\{\{\s*([^}]+?)\s*\}\}\}").expect("valid triple mustache regex")
+    })
 }
 
 /// Buffered TypeScript emitter with indentation support.

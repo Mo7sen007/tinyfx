@@ -33,13 +33,15 @@ async fn run_async(config: &config::Config) -> Result<()> {
 
     // The HTTP server serves from the *output* directory, not the source tree.
     let out_dir = Arc::new(PathBuf::from(&config.out_dir));
+    let port = config.server.port;
+    let reload_port = config.server.reload_port;
     // Broadcast channel: watcher sends `()`, WebSocket clients receive it.
     let (tx, _) = broadcast::channel::<()>(16);
 
     // ── HTTP file server ────────────────────────────────────────────────
     let srv_dir = Arc::clone(&out_dir);
     tokio::spawn(async move {
-        if let Err(e) = server::run(srv_dir).await {
+        if let Err(e) = server::run(srv_dir, port, reload_port).await {
             eprintln!("[tinyfx] server error: {e}");
         }
     });
@@ -47,7 +49,7 @@ async fn run_async(config: &config::Config) -> Result<()> {
     // ── WebSocket live-reload server ─────────────────────────────────────
     let ws_tx = tx.clone();
     tokio::spawn(async move {
-        if let Err(e) = websocket::run(ws_tx).await {
+        if let Err(e) = websocket::run(ws_tx, reload_port).await {
             eprintln!("[tinyfx] websocket error: {e}");
         }
     });

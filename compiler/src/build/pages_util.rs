@@ -98,7 +98,11 @@ pub fn parse_attrs_ordered(attrs: &str) -> Vec<(String, String)> {
             rest = &rest[quote.len_utf8()..]; // consume opening quote
             let end = rest.find(quote).unwrap_or(rest.len());
             let val = rest[..end].to_string();
-            rest = if end < rest.len() { &rest[end + quote.len_utf8()..] } else { "" };
+            rest = if end < rest.len() {
+                &rest[end + quote.len_utf8()..]
+            } else {
+                ""
+            };
             val
         } else {
             let end = rest

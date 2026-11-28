@@ -16,7 +16,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 const PAGES_INDEX_HTML: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -153,25 +153,38 @@ pub fn run_init(name: &str, force: bool) -> Result<()> {
     }
 
     println!();
-    let npm_status = Command::new("npm")
-        .arg("install")
-        .current_dir(base)
-        .status();
+    let npm_available = command_available("npm");
+    let npm_status = if npm_available {
+        Command::new("npm")
+            .arg("install")
+            .current_dir(base)
+            .status()
+            .ok()
+    } else {
+        None
+    };
 
     println!("✓ created {}", name);
 
-    match npm_status {
-        Ok(status) if status.success() => {
-            println!("✓ installed dependencies");
-        }
-        Ok(status) => {
-            println!("⚠ npm install failed with exit code {:?}", status.code());
-            println!("  You can run it manually after changing into the project directory.");
-        }
-        Err(_) => {
-            println!(
-                "⚠ npm not found — install dependencies manually after entering the project directory."
-            );
+    if !npm_available {
+        println!();
+        println!("⚠ npm was not found on PATH.");
+        println!("  TinyFX projects need Node.js 18+ for `npm install` and esbuild.");
+        println!("  Install Node.js, then run:");
+        println!("    cd {} && npm install", name);
+    } else {
+        match npm_status {
+            Some(status) if status.success() => {
+                println!("✓ installed dependencies");
+            }
+            Some(status) => {
+                println!("⚠ npm install failed with exit code {:?}", status.code());
+                println!("  Run it manually after changing into the project directory.");
+            }
+            None => {
+                println!("⚠ npm install could not be started");
+                println!("  Run it manually after changing into the project directory.");
+            }
         }
     }
 
@@ -183,4 +196,42 @@ pub fn run_init(name: &str, force: bool) -> Result<()> {
     println!();
 
     Ok(())
+}
+
+/// Whether a command resolves on `PATH`, honouring `PATHEXT` on Windows.
+fn command_available(command: &str) -> bool {
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return false;
+    };
+
+    #[cfg(windows)]
+    let exts: Vec<String> = std::env::var_os("PATHEXT")
+        .map(|value| {
+            value
+                .to_string_lossy()
+                .split(';')
+                .map(|part| part.to_string())
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            vec![
+                ".COM".to_string(),
+                ".EXE".to_string(),
+                ".BAT".to_string(),
+                ".CMD".to_string(),
+            ]
+        });
+
+    #[cfg(not(windows))]
+    let exts: Vec<String> = vec![String::new()];
+
+    for dir in std::env::split_paths(&path_var) {
+        for ext in &exts {
+            if dir.join(format!("{}{}", command, ext)).is_file() {
+                return true;
+            }
+        }
+    }
+
+    false
 }

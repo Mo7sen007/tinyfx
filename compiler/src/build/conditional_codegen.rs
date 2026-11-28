@@ -12,7 +12,7 @@
 //! - It does not evaluate conditions during compilation
 //! - It does not write generated files
 
-use super::codegen::{detect_value_kind, qualify_expr, DirectiveContext, TsBuffer, ValueKind};
+use super::codegen::{DirectiveContext, TsBuffer, ValueKind, detect_value_kind, qualify_expr};
 use super::conditional::IfSite;
 
 /// Generate the `__toggle_*` helper for one `<if>` site.
@@ -204,9 +204,10 @@ mod tests {
         let mut buf = TsBuffer::new();
         generate_if_helpers(&site, &ctx, &mut buf);
         generate_if_wiring(&site, &ctx, &mut buf);
-        assert!(buf
-            .build()
-            .contains("effect(() => __toggle_index_if_0(ctx))"));
+        assert!(
+            buf.build()
+                .contains("effect(() => __toggle_index_if_0(ctx))")
+        );
     }
 
     #[test]

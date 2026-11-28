@@ -285,15 +285,37 @@ fn ensure_output_dirs(out_dir: &Path) -> Result<()> {
 }
 
 /// Run esbuild to bundle the entry and generated glue into `dist/js/main.js`.
-fn run_esbuild(entry: &Path, generated_glue_path: &Path, out_js: &Path, release: bool) -> Result<()> {
+fn run_esbuild(
+    entry: &Path,
+    generated_glue_path: &Path,
+    out_js: &Path,
+    release: bool,
+) -> Result<()> {
     let out_file = out_js.join("main.js");
     let temporary_entry = out_js.parent().unwrap_or(Path::new(".")).join("_entry.ts");
+
+    // Import the two sources by a path relative to the temporary entry.
+    //
+    // Absolute paths must never be embedded in a JS import specifier: a Windows
+    // path such as `C:\Users\app\src\main.ts` is read by the parser as escape
+    // sequences (`\U`, `\a`), which corrupts the path and breaks every build on
+    // Windows. `relative_import` also normalises separators to `/`.
+    let temp_dir = temporary_entry
+        .parent()
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .with_context(|| {
+            format!(
+                "failed to resolve the output directory '{}'\n  → confirm the build output directory exists",
+                out_js.display()
+            )
+        })?;
+    let glue_specifier = glue::relative_import(&temp_dir, &generated_glue_path.canonicalize()?);
+    let entry_specifier = glue::relative_import(&temp_dir, &entry.canonicalize()?);
+
     let entry_content = format!(
-        r#"import "{}";
-    import "{}";
-    "#,
-        generated_glue_path.canonicalize()?.display(),
-        entry.canonicalize()?.display()
+        "import \"{}\";\nimport \"{}\";\n",
+        glue_specifier, entry_specifier
     );
 
     fs::write(&temporary_entry, entry_content).with_context(|| {
@@ -303,16 +325,8 @@ fn run_esbuild(entry: &Path, generated_glue_path: &Path, out_js: &Path, release:
         )
     })?;
 
-    let esbuild_command = find_esbuild()?;
-    let command = if esbuild_command == "npx" {
-        let mut command = Command::new("npx");
-        command.arg("esbuild");
-        command
-    } else {
-        Command::new(&esbuild_command)
-    };
-
-    let mut command = command;
+    let esbuild = find_esbuild()?;
+    let mut command = esbuild.command();
     command
         .arg(&temporary_entry)
         .arg("--bundle")
@@ -332,7 +346,10 @@ fn run_esbuild(entry: &Path, generated_glue_path: &Path, out_js: &Path, release:
         command.arg("--minify-whitespace");
         command.arg("--minify-syntax");
         command.arg("--minify-identifiers");
-        command.arg("--tree-shaking=ignore-annotations");
+        // `ignore-annotations` is its own flag; it is not a `--tree-shaking`
+        // value (esbuild only accepts true/false there). `--minify` already
+        // enables tree shaking.
+        command.arg("--ignore-annotations");
         command.arg("--legal-comments=none");
         command.arg("--drop:debugger");
         command.arg("--define:__DEV__=false");
@@ -346,7 +363,7 @@ fn run_esbuild(entry: &Path, generated_glue_path: &Path, out_js: &Path, release:
         .with_context(|| {
             format!(
                 "failed to run esbuild using '{}'\n  → install esbuild locally with 'npm install --save-dev esbuild' or ensure it is on PATH",
-                esbuild_command
+                esbuild.label()
             )
         })?;
 
@@ -354,34 +371,132 @@ fn run_esbuild(entry: &Path, generated_glue_path: &Path, out_js: &Path, release:
 
     if !status.success() {
         bail!(
-            "esbuild exited with status {:?}\n  → inspect the TypeScript entry '{}' and generated glue for syntax errors",
+            "esbuild exited with status {:?}{}\n  → inspect the TypeScript entry '{}' and generated glue for syntax errors",
             status.code(),
+            missing_dependency_hint(),
             entry.display()
         );
+    }
+
+    // A release build must not ship a sourcemap left over from an earlier
+    // dev build, which would expose the original source in production.
+    if release {
+        let _ = fs::remove_file(out_js.join("main.js.map"));
     }
 
     Ok(())
 }
 
-/// Find the esbuild executable, preferring local installs before global ones.
-fn find_esbuild() -> Result<String> {
-    for local in [
-        "node_modules/.bin/esbuild",
-        "node_modules/.bin/esbuild.cmd",
-        "node_modules/.bin/esbuild.exe",
-    ] {
-        let local_esbuild = Path::new(local);
-        if local_esbuild.is_file() {
-            return Ok(local_esbuild.to_string_lossy().into_owned());
+/// Explain the most common esbuild failure: project dependencies are missing.
+///
+/// Without this the user only sees esbuild's raw `Could not resolve
+/// "@tinyfx/runtime"` message, which does not say what to do next.
+fn missing_dependency_hint() -> String {
+    if !Path::new("node_modules").is_dir() {
+        return "\n  → this project has no node_modules yet; run 'npm install' first".to_string();
+    }
+
+    if !Path::new("node_modules/@tinyfx/runtime/package.json").is_file() {
+        return "\n  → '@tinyfx/runtime' is not installed; run 'npm install @tinyfx/runtime'"
+            .to_string();
+    }
+
+    String::new()
+}
+
+/// How the located esbuild binary must be invoked.
+///
+/// Windows cannot execute a `.cmd`/`.bat` shim through `CreateProcessW`, so
+/// those need to go through `cmd /C`. Keeping this explicit avoids relying on
+/// undocumented shell behaviour.
+enum EsbuildLauncher {
+    /// Run the executable directly.
+    Direct(PathBuf),
+    /// Run a `.cmd`/`.bat` shim through `cmd /C` (Windows only).
+    #[cfg(windows)]
+    Batch(PathBuf),
+    /// Run `npx esbuild` as a last resort.
+    Npx,
+}
+
+impl EsbuildLauncher {
+    /// Build a `Command` that will actually launch esbuild on this platform.
+    fn command(&self) -> Command {
+        match self {
+            Self::Direct(path) => Command::new(path),
+            #[cfg(windows)]
+            Self::Batch(path) => {
+                let mut command = Command::new("cmd");
+                command.arg("/C").arg(path);
+                command
+            }
+            Self::Npx => {
+                #[cfg(windows)]
+                {
+                    let mut command = Command::new("cmd");
+                    command.args(["/C", "npx", "esbuild"]);
+                    command
+                }
+                #[cfg(not(windows))]
+                {
+                    let mut command = Command::new("npx");
+                    command.arg("esbuild");
+                    command
+                }
+            }
         }
     }
 
-    if command_exists("esbuild") {
-        return Ok("esbuild".to_string());
+    /// Human-readable description used in error messages.
+    fn label(&self) -> String {
+        match self {
+            Self::Direct(path) => path.display().to_string(),
+            #[cfg(windows)]
+            Self::Batch(path) => path.display().to_string(),
+            Self::Npx => "npx esbuild".to_string(),
+        }
+    }
+}
+
+/// Wrap a resolved binary path in the launcher appropriate for its extension.
+fn launcher_for(path: PathBuf) -> EsbuildLauncher {
+    #[cfg(windows)]
+    {
+        let is_batch = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            return EsbuildLauncher::Batch(path);
+        }
+    }
+    EsbuildLauncher::Direct(path)
+}
+
+/// Find the esbuild executable, preferring local installs before global ones.
+///
+/// On Windows the npm `node_modules/.bin` directory contains an extensionless
+/// POSIX shell script alongside `esbuild.cmd`. The shell script sorts first but
+/// is not executable there, so the candidate order is platform-specific.
+fn find_esbuild() -> Result<EsbuildLauncher> {
+    #[cfg(windows)]
+    let local_candidates: &[&str] = &["esbuild.exe", "esbuild.cmd"];
+    #[cfg(not(windows))]
+    let local_candidates: &[&str] = &["esbuild"];
+
+    for name in local_candidates {
+        let local_esbuild = Path::new("node_modules").join(".bin").join(name);
+        if local_esbuild.is_file() {
+            return Ok(launcher_for(local_esbuild));
+        }
     }
 
-    if command_exists("npx") {
-        return Ok("npx".to_string());
+    if let Some(found) = find_on_path("esbuild") {
+        return Ok(launcher_for(found));
+    }
+
+    if find_on_path("npx").is_some() {
+        return Ok(EsbuildLauncher::Npx);
     }
 
     bail!(
@@ -389,10 +504,9 @@ fn find_esbuild() -> Result<String> {
     )
 }
 
-fn command_exists(command: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
+/// Resolve a command name against `PATH`, honouring `PATHEXT` on Windows.
+fn find_on_path(command: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
 
     #[cfg(windows)]
     let exts: Vec<String> = std::env::var_os("PATHEXT")
@@ -419,12 +533,12 @@ fn command_exists(command: &str) -> bool {
         for ext in &exts {
             let candidate = dir.join(format!("{}{}", command, ext));
             if candidate.is_file() {
-                return true;
+                return Some(candidate);
             }
         }
     }
 
-    false
+    None
 }
 
 /// Recursively copy all files from `src` into `dest`.

@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use bytes::Bytes;
-use flate2::write::GzEncoder;
 use flate2::Compression;
+use flate2::write::GzEncoder;
 use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
@@ -32,18 +32,22 @@ use tokio::net::TcpListener;
 
 type ResponseBody = Full<Bytes>;
 
-/// Injected into every HTML response to connect back to the WebSocket
-/// reload server running on port 3001.
-const LIVE_RELOAD_SCRIPT: &str = r#"<script>
-(function () {
-  const ws = new WebSocket("ws://localhost:3001");
-  ws.onmessage = (e) => { if (e.data === "reload") location.reload(); };
+/// Build the script injected into every HTML response so the page can listen
+/// for reload notifications on the WebSocket port.
+fn live_reload_script(reload_port: u16) -> String {
+    format!(
+        r#"<script>
+(function () {{
+  const ws = new WebSocket("ws://" + location.hostname + ":{reload_port}");
+  ws.onmessage = (e) => {{ if (e.data === "reload") location.reload(); }};
   // Retry after disconnect so the page reconnects after a rebuild.
   ws.onclose = () => setTimeout(() => location.reload(), 1000);
-})();
-</script>"#;
+}})();
+</script>"#
+    )
+}
 
-/// Bind an HTTP server on `127.0.0.1:3000` and serve files from `dir`.
+/// Bind the HTTP server and serve files from `dir`.
 ///
 /// HTML responses have the live-reload script injected just before `</body>`
 /// so connected browsers can listen for reload notifications.
@@ -51,9 +55,10 @@ const LIVE_RELOAD_SCRIPT: &str = r#"<script>
 /// # Errors
 /// Returns an error when the TCP listener cannot bind or when accepting a new
 /// connection fails.
-pub async fn run(dir: Arc<PathBuf>) -> Result<()> {
-    let addr = "127.0.0.1:3000";
-    let listener = TcpListener::bind(addr).await?;
+pub async fn run(dir: Arc<PathBuf>, port: u16, reload_port: u16) -> Result<()> {
+    let addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&addr).await?;
+    let script = Arc::new(live_reload_script(reload_port));
 
     println!("[tinyfx] Serving  http://{addr}");
     println!("[tinyfx] Press Ctrl+C to stop.\n");
@@ -62,12 +67,14 @@ pub async fn run(dir: Arc<PathBuf>) -> Result<()> {
         let (stream, _) = listener.accept().await?;
         let io = TokioIo::new(stream);
         let dir = Arc::clone(&dir);
+        let script = Arc::clone(&script);
 
         tokio::spawn(async move {
             // Capture `dir` per-connection by moving it into the closure.
             let service = service_fn(move |req| {
                 let dir = Arc::clone(&dir);
-                async move { serve_file(req, dir).await }
+                let script = Arc::clone(&script);
+                async move { serve_file(req, dir, script).await }
             });
 
             if let Err(e) = hyper::server::conn::http1::Builder::new()
@@ -93,6 +100,7 @@ fn not_found() -> Response<ResponseBody> {
 async fn serve_file(
     req: Request<Incoming>,
     dir: Arc<PathBuf>,
+    live_reload: Arc<String>,
 ) -> Result<Response<ResponseBody>, Infallible> {
     let req_path_raw = req.uri().path();
 
@@ -117,11 +125,11 @@ async fn serve_file(
     // Find the first existing regular file among candidates.
     let mut found: Option<PathBuf> = None;
     for candidate in &candidates {
-        if let Ok(meta) = fs::metadata(candidate).await {
-            if meta.is_file() {
-                found = Some(candidate.clone());
-                break;
-            }
+        if let Ok(meta) = fs::metadata(candidate).await
+            && meta.is_file()
+        {
+            found = Some(candidate.clone());
+            break;
         }
     }
 
@@ -134,9 +142,9 @@ async fn serve_file(
                 let body = if mime.essence_str() == "text/html" {
                     let mut html = String::from_utf8_lossy(&raw).into_owned();
                     if let Some(pos) = html.rfind("</body>") {
-                        html.insert_str(pos, LIVE_RELOAD_SCRIPT);
+                        html.insert_str(pos, &live_reload);
                     } else {
-                        html.push_str(LIVE_RELOAD_SCRIPT);
+                        html.push_str(&live_reload);
                     }
                     Bytes::from(html.into_bytes())
                 } else {

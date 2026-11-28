@@ -1,7 +1,16 @@
 [package]
-name = "compiler"
-version = "0.9.8"
+name = "tinyfx"
+version = "0.1.0"
 edition = "2024"
+description = "Compile-time HTML component compiler and dev server for TinyFX"
+license = "MIT"
+repository = "https://github.com/Mo7sen007/tinyfx"
+homepage = "https://github.com/Mo7sen007/tinyfx"
+documentation = "https://github.com/Mo7sen007/tinyfx/tree/main/docs"
+readme = "../README.md"
+keywords = ["html", "components", "compiler", "frontend", "web"]
+categories = ["command-line-utilities", "web-programming"]
+rust-version = "1.88"
 
 [[bin]]
 name = "tinyfx"

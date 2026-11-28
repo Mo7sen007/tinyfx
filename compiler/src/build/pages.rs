@@ -19,13 +19,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use regex::Regex;
 
-use super::component::{expand_component_tags, CompiledComponent};
-use super::conditional::{parse_if_blocks, IfSite};
+use super::codegen::warn;
+use super::component::{CompiledComponent, expand_component_tags};
+use super::conditional::{IfSite, parse_if_blocks};
 use super::dependency_graph::collect_component_references;
-use super::each::{parse_each_blocks, EachSite};
+use super::each::{EachSite, parse_each_blocks};
 use super::pages_util::{derive_route, interpolate_placeholders, parse_attrs};
 
 #[derive(Debug, Clone)]
@@ -199,7 +200,7 @@ fn parse_and_expand_page(
     let interpolated = interpolate_placeholders(&with_conditionals);
     let (semantic_body, semantic_warnings) = ensure_semantic_html(&interpolated, &page_name);
     for warning in semantic_warnings {
-        eprintln!("warning: {}", warning);
+        warn(&warning);
     }
     let template_sites =
         collect_template_sites_for_page(&semantic_body, &each_sites, component_registry);
@@ -289,10 +290,10 @@ fn strip_tinyfx_script(inner_html: &str, source_path: &Path) -> String {
             .unwrap_or_default()
             .trim();
         if tinyfx_script_function_re().is_match(script_body) {
-            eprintln!(
-                "warning: page '{}' defines functions inside <script type=\"tinyfx\">\n  → move reusable functions into src/lib/ and keep the page script to calls only",
+            warn(&format!(
+                "page '{}' defines functions inside <script type=\"tinyfx\">\n  → move reusable functions into src/lib/ and keep the page script to calls only",
                 source_path.display()
-            );
+            ));
         }
     }
 
@@ -326,12 +327,12 @@ fn warn_missing_components(
 ) {
     for component_name in collect_component_references(html) {
         if !component_registry.contains_key(&component_name) {
-            eprintln!(
-                "warning: page '{}' references missing component '{}'\n  → create src/components/{name}/{name}.html or fix the tag name",
+            warn(&format!(
+                "page '{}' references missing component '{}'\n  → create src/components/{name}/{name}.html or fix the tag name",
                 source_path.display(),
                 component_name,
                 name = component_name,
-            );
+            ));
         }
     }
 }
@@ -491,10 +492,10 @@ fn collect_template_sites_for_page(
             continue;
         };
         let id = id_match.as_str().trim();
-        if seen_ids.insert(id.to_string()) {
-            if let Some(template_html) = by_id.get(id) {
-                ordered.push((id.to_string(), template_html.clone()));
-            }
+        if seen_ids.insert(id.to_string())
+            && let Some(template_html) = by_id.get(id)
+        {
+            ordered.push((id.to_string(), template_html.clone()));
         }
     }
 

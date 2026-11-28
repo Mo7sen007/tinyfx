@@ -209,7 +209,6 @@ fn parse_attrs(open_tag: &str) -> Result<HashMap<String, String>> {
     Ok(parse_attrs_payload(input))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

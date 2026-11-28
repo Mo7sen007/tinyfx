@@ -47,12 +47,43 @@ pub struct Config {
     /// Pages directory for the file-based router
     #[serde(default = "default_pages_dir")]
     pub pages: String,
+    /// Development server settings (`[server]` in `tinyfx.toml`)
+    #[serde(default)]
+    pub server: ServerConfig,
     ///For Debugging
     #[serde(default)]
     pub phase_one_only: bool,
     /// Enable production-mode compiler/codegen optimizations.
     #[serde(default)]
     pub release: bool,
+}
+
+/// `[server]` section of `tinyfx.toml`.
+#[derive(Debug, Deserialize, Clone)]
+pub struct ServerConfig {
+    /// HTTP port for `tinyfx serve`.
+    #[serde(default = "default_server_port")]
+    pub port: u16,
+    /// WebSocket port used for live reload.
+    #[serde(default = "default_reload_port")]
+    pub reload_port: u16,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            port: default_server_port(),
+            reload_port: default_reload_port(),
+        }
+    }
+}
+
+fn default_server_port() -> u16 {
+    3000
+}
+
+fn default_reload_port() -> u16 {
+    3001
 }
 
 fn default_entry_root() -> String {
@@ -94,6 +125,7 @@ impl Default for Config {
             static_dirs: vec![],
             assets_dir: default_assets_dir(),
             pages: default_pages_dir(),
+            server: ServerConfig::default(),
             phase_one_only: false,
             release: false,
         }

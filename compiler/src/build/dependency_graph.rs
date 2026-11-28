@@ -246,10 +246,10 @@ pub(crate) fn collect_component_references(source_html: &str) -> Vec<String> {
         .captures_iter(source_html)
         .chain(canonical_component_ref_re().captures_iter(source_html))
     {
-        if let Some(name) = captures.get(1).map(|m| m.as_str().to_string()) {
-            if seen.insert(name.clone()) {
-                refs.push(name);
-            }
+        if let Some(name) = captures.get(1).map(|m| m.as_str().to_string())
+            && seen.insert(name.clone())
+        {
+            refs.push(name);
         }
     }
 
@@ -309,7 +309,6 @@ fn parse_page_meta(path: &Path, source_html: String) -> Result<PageMeta> {
 
     Ok(PageMeta { name, source_html })
 }
-
 
 fn pascal_component_ref_re() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();

@@ -30,6 +30,12 @@ struct DynamicComponentImport {
     import_path: String,
 }
 
+/// Sorted page directive sites, each paired with the page module alias that owns it.
+type PageSites<'a> = (Vec<(&'a EachSite, String)>, Vec<(&'a IfSite, String)>);
+
+/// Generated page imports, `(route, module alias)` entries, and page-name→alias map.
+type PageModules = (Vec<String>, Vec<(String, String)>, HashMap<String, String>);
+
 /// Generate the `tinyfx.gen.ts` source for the current build.
 pub fn generate_registry(
     component_registry: &HashMap<String, CompiledComponent>,
@@ -42,7 +48,10 @@ pub fn generate_registry(
 
     // Collect and sort dynamic components once — reused by imports, registry, and bootstrap.
     let dynamic_components: Vec<&CompiledComponent> = {
-        let mut v: Vec<_> = component_registry.values().filter(|c| c.is_dynamic).collect();
+        let mut v: Vec<_> = component_registry
+            .values()
+            .filter(|c| c.is_dynamic)
+            .collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v
     };
@@ -287,9 +296,9 @@ fn parse_route_pattern(route: &str) -> (String, String) {
     let mut param_names = Vec::new();
 
     for seg in segments {
-        if seg.starts_with(':') {
+        if let Some(name) = seg.strip_prefix(':') {
             static_parts.push("null".to_string());
-            param_names.push(format!("\"{}\"", &seg[1..]));
+            param_names.push(format!("\"{}\"", name));
         } else {
             static_parts.push(format!("\"{}\"", seg));
         }
@@ -429,7 +438,7 @@ fn collect_dynamic_component_imports(
 fn collect_sorted_page_sites<'a>(
     directives: &'a [PageDirectives],
     aliases: &HashMap<String, String>,
-) -> (Vec<(&'a EachSite, String)>, Vec<(&'a IfSite, String)>) {
+) -> PageSites<'a> {
     let mut each_sites = Vec::new();
     let mut if_sites = Vec::new();
     for page in directives {
@@ -450,8 +459,7 @@ fn collect_all_dynamic_component_names(
     dynamic_components: &[&CompiledComponent],
     page_directives: &[PageDirectives],
 ) -> Vec<String> {
-    let mut seen: HashSet<String> =
-        dynamic_components.iter().map(|c| c.name.clone()).collect();
+    let mut seen: HashSet<String> = dynamic_components.iter().map(|c| c.name.clone()).collect();
 
     for directive in page_directives {
         for site in &directive.each_sites {
@@ -479,10 +487,7 @@ fn sorted_pages(pages: &[PageDef]) -> Vec<PageDef> {
     out
 }
 
-fn collect_page_modules(
-    src_dir: &Path,
-    pages: &[PageDef],
-) -> (Vec<String>, Vec<(String, String)>, HashMap<String, String>) {
+fn collect_page_modules(src_dir: &Path, pages: &[PageDef]) -> PageModules {
     let mut imports = Vec::new();
     let mut entries = Vec::new();
     let mut aliases = HashMap::new();
@@ -572,7 +577,11 @@ fn find_src_ancestor(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn relative_import(from_dir: &Path, target: &Path) -> String {
+/// Build a forward-slash relative path from `from_dir` to `target`.
+///
+/// Output always uses `/` separators, which makes it safe to embed in a
+/// JavaScript/TypeScript import specifier on every platform.
+pub(super) fn relative_import(from_dir: &Path, target: &Path) -> String {
     let from_parts: Vec<_> = from_dir.components().collect();
     let target_parts: Vec<_> = target.components().collect();
 
