@@ -37,6 +37,9 @@ Windows, so Rust is no longer required to use TinyFX.
   `{{{item.field}}}` to render markup. This closes an XSS hole where
   user-generated content was injected as HTML.
 - `@tinyfx/runtime` version is `0.3.0`; the CLI is `0.1.0`.
+- **BREAKING:** the runtime package now uses explicit `.js` extensions in its
+  internal imports, so it loads under native Node ESM. Previously it only
+  worked through a bundler.
 - The Cargo package is named `tinyfx` (was `compiler`). The binary name is
   unchanged.
 - The e2e harness is a Node script instead of a `bash -lc` command, so the
