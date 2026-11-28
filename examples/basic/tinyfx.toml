@@ -8,7 +8,5 @@ styles     = "src/styles"
 pages      = "src/pages"
 
 [server]
-port = 3000
-
-[router]
-mode = "hard"
+port        = 3000
+reload_port = 3001

@@ -7,12 +7,10 @@ styles     = "src/styles"
 # Output
 out_dir = "dist"
 
-# Dev server
+# Dev server (`tinyfx serve`)
 [server]
-port = 3000
+port        = 3000
+reload_port = 3001
 
-# Router
-# mode = "hard": real browser page loads (default)
-# mode = "soft": JS-driven DOM swap (no full reload)
-[router]
-mode = "hard"
+# Router: only hard routing (real browser page loads) is implemented today.
+# Soft routing is planned and has no configuration yet.
