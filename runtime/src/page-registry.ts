@@ -1,7 +1,7 @@
 // @tinyfx/runtime — page module registry
 // Decoupled page module registration for tree-shakable bundles.
 
-import type { TinyFxContext } from "./context";
+import type { TinyFxContext } from "./context.js";
 
 type PageModule = {
   init?: (el: HTMLElement, ctx: TinyFxContext) => void;

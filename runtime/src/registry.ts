@@ -1,7 +1,7 @@
 // @tinyfx/runtime — component registry
 // Decoupled component registration for tree-shakable bundles.
 
-import type { TinyFxContext } from "./context";
+import type { TinyFxContext } from "./context.js";
 
 type ComponentFactory = (el: HTMLElement, ctx: TinyFxContext) => any;
 

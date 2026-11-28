@@ -1,14 +1,14 @@
 // @tinyfx/runtime — unified initialization
 // Single entry point for TinyFX bootstrap.
 
-import type { TinyFxContext } from "./context";
-import type { RouteDef } from "./router/path-matcher";
-import { matchPath, splitPath } from "./router/path-matcher";
-import { initLifecycle } from "./router/lifecycle";
-import { highlightActiveLinks } from "./router/active-links";
-import { navigate } from "./router/index";
-import { setParams } from "./router/params";
-import { runPageInit } from "./page-registry";
+import type { TinyFxContext } from "./context.js";
+import type { RouteDef } from "./router/path-matcher.js";
+import { matchPath, splitPath } from "./router/path-matcher.js";
+import { initLifecycle } from "./router/lifecycle.js";
+import { highlightActiveLinks } from "./router/active-links.js";
+import { navigate } from "./router/index.js";
+import { setParams } from "./router/params.js";
+import { runPageInit } from "./page-registry.js";
 
 declare const __DEV__: boolean;
 

@@ -5,7 +5,7 @@
 // the underlying effect, stopping further DOM updates. This is useful when
 // tearing down a component or removing a binding at runtime.
 
-import { effect, type EffectHandle } from "./signals";
+import { effect, type EffectHandle } from "./signals.js";
 
 /**
  * Binds an element's text content to a reactive getter.

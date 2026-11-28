@@ -1,9 +1,9 @@
-export { createHttp } from "./http/http";
-export { isHttpError, isTimeoutError, isParseError } from "./http/data";
+export { createHttp } from "./http/http.js";
+export { isHttpError, isTimeoutError, isParseError } from "./http/data.js";
 export type {
   HttpConfig,
   HttpError,
   RequestOptions,
   RequestInterceptor,
   ResponseInterceptor,
-} from "./http/data";
+} from "./http/data.js";

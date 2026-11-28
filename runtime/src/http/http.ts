@@ -1,8 +1,8 @@
 // @tinyfx/runtime — HTTP client
 // Thin, typed wrapper over fetch.
 
-import { HttpConfig, HttpError, RequestOptions, httpError, timeoutError, parseError, isHttpError } from "./data";
-import { buildUrl, sleep } from "./helper";
+import { HttpConfig, HttpError, RequestOptions, httpError, timeoutError, parseError, isHttpError } from "./data.js";
+import { buildUrl, sleep } from "./helper.js";
 
 /**
  * Creates a typed HTTP client around `fetch`.

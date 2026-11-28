@@ -75,6 +75,19 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Guard against extensionless relative imports. esbuild resolves them,
+      # but native Node ESM does not, so the published package would fail for
+      # anyone importing it outside a bundler.
+      - name: Verify native ESM entry points
+        run: |
+          node --input-type=module -e "
+            await import('./dist/index.js');
+            for (const sub of ['signals','dom','http','router','each','context']) {
+              await import('./dist/' + sub + '/index.js').catch(() => import('./dist/' + sub + '.js'));
+            }
+            console.log('native ESM entry points OK');
+          "
+
   e2e:
     name: e2e (${{ matrix.os }})
     strategy:

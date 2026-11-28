@@ -30,4 +30,4 @@ export function goBack(): void {
   window.history.go(-1);
 }
 
-export { getParam, getParams } from "./params";
+export { getParam, getParams } from "./params.js";
