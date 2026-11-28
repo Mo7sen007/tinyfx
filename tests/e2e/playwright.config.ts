@@ -12,10 +12,11 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   webServer: {
-    command:
-      "bash -lc 'cd fixture-app && npm install --no-fund --no-audit && cargo run --manifest-path ../../../compiler/Cargo.toml -- build --config tinyfx.toml && npx serve dist -l 4173 --no-request-logging'",
+    // Node-based harness so the suite runs on Windows, macOS, and Linux alike.
+    command: "node scripts/start-server.mjs",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: false,
+    timeout: 180_000,
     stdout: "ignore",
     stderr: "pipe",
   },

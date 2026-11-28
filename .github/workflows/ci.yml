@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+
+      - name: Format
+        run: cargo fmt --manifest-path compiler/Cargo.toml --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path compiler/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --manifest-path compiler/Cargo.toml
+
+      - name: Build
+        run: cargo build --manifest-path compiler/Cargo.toml --release
+
+  runtime:
+    name: runtime
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  e2e:
+    name: e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build compiler
+        run: cargo build --manifest-path compiler/Cargo.toml
+
+      - name: Install runtime deps
+        run: npm install --no-fund --no-audit
+        working-directory: runtime
+
+      - name: Build runtime
+        run: npm run build
+        working-directory: runtime
+
+      - name: Install e2e deps
+        run: npm install --no-fund --no-audit
+        working-directory: tests/e2e
+
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Run e2e suite
+        run: npx playwright test
+        working-directory: tests/e2e
+        env:
+          TINYFX_BIN: ${{ github.workspace }}/compiler/target/debug/tinyfx${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.os }}
+          path: tests/e2e/playwright-report
+          retention-days: 7
