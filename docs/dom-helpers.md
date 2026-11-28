@@ -2,6 +2,7 @@
 
 Runtime helper exports from `@tinyfx/runtime`:
 - `bindText`
+- `bindInnerHTML`
 - `bindAttr`
 - `bindClass`
 
@@ -10,6 +11,10 @@ Each helper returns an unsubscribe function (`EffectHandle`) so you can tear dow
 bindings when a component is destroyed.
 
 ## `bindText`
+
+Sets `el.textContent`. HTML entities are escaped automatically — use this for plain
+string values (names, counts, labels). This is the safe default.
+
 ```ts
 // src/components/Status/Status.ts
 import { bindText, signal } from "@tinyfx/runtime";
@@ -17,6 +22,21 @@ import { bindText, signal } from "@tinyfx/runtime";
 const value = signal("ready");
 const el = document.querySelector("#status") as HTMLElement;
 const dispose = bindText(el, () => value());
+// later: dispose()
+```
+
+## `bindInnerHTML`
+
+Sets `el.innerHTML`. The value is rendered as markup — use this only when the value
+is intentionally HTML (e.g. sanitized rich text). For plain text, prefer `bindText`.
+
+```ts
+// src/components/RichContent/RichContent.ts
+import { bindInnerHTML, signal } from "@tinyfx/runtime";
+
+const content = signal("<strong>hello</strong>");
+const el = document.querySelector("#content") as HTMLElement;
+const dispose = bindInnerHTML(el, () => content());
 // later: dispose()
 ```
 

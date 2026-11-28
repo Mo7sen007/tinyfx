@@ -8,6 +8,12 @@ TinyFX is a hybrid framework with two parts:
 
 TinyFX targets HTML-first multi-page applications where compile-time transformation handles most work and runtime code mounts focused behavior.
 
+## Toolchain Requirements
+
+- **Node.js 18+** — required for `npm install` and for esbuild, which bundles the TypeScript entry.
+- **Rust 1.88+** — required only to build the compiler from source. End users install a prebuilt binary (see `docs/installation.md`).
+- The compiler runs on Linux, macOS, and Windows. Windows-specific code paths (esbuild shim resolution, path handling, watcher path normalization) are covered by CI on `windows-latest` — keep them working.
+
 ## Repository Structure
 
 ```text
@@ -74,11 +80,15 @@ assets_dir   = "src/assets"
 pages        = "src/pages"
 phase_one_only = false
 release      = false
+
+[server]
+port        = 3000
+reload_port = 3001
 ```
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `entry` | string | `"src"` | Source directory |
+| `entry` | string | `"src"` | Source directory; watched by `tinyfx serve` |
 | `entry_ts` | string | `"src/main.ts"` | TypeScript entry point |
 | `out_dir` | string | `"dist"` | Build output directory |
 | `components` | string | `"src/components"` | Components directory |
@@ -86,8 +96,12 @@ release      = false
 | `static_dirs` | string[] | `[]` | Additional static directories to copy |
 | `assets_dir` | string | `"src/assets"` | Assets directory to copy to output |
 | `pages` | string | `"src/pages"` | Pages directory |
-| `phase_one_only` | bool | `false` | Only run phase 1 (component compilation, for debugging) |
+| `phase_one_only` | bool | `false` | Stop after Phase 3 (glue generation) and leave `tinyfx.gen.ts` on disk |
 | `release` | bool | `false` | Enable production optimizations |
+| `server.port` | int | `3000` | HTTP port for `tinyfx serve` |
+| `server.reload_port` | int | `3001` | Live-reload WebSocket port |
+
+There is no `[router]` section — only hard routing is implemented.
 
 ## CLI Commands
 
@@ -119,7 +133,7 @@ my-app/
 ├── package.json
 └── src/
     ├── main.ts                    # Entry point (bootstraps via tinyfx.gen.ts)
-    ├── tinyfx.gen.ts              # Generated — DO NOT EDIT
+    ├── tinyfx.gen.ts              # Generated during build, deleted after bundling — DO NOT EDIT, DO NOT COMMIT
     ├── pages/
     │   ├── index.html             # Page HTML with <page> root
     │   └── index.ts               # Page init function
@@ -152,7 +166,8 @@ All exports come from `@tinyfx/runtime`:
 ### DOM Bindings
 | Export | Purpose |
 |---|---|
-| `bindText(el, get)` | Bind `textContent` to a reactive getter |
+| `bindText(el, get)` | Bind `textContent` to a reactive getter (HTML-safe, entities escaped) |
+| `bindInnerHTML(el, get)` | Bind `innerHTML` to a reactive getter (renders markup — use only for trusted/sanitized HTML) |
 | `bindAttr(el, attr, get)` | Bind an attribute to a reactive getter |
 | `bindClass(el, cls, get)` | Toggle a CSS class based on a boolean getter |
 
@@ -257,8 +272,11 @@ dispose();
 All three use `effect()` internally for reactivity:
 
 ```typescript
-// bindText — updates textContent reactively
+// bindText — updates textContent reactively (HTML entities escaped)
 bindText(span, () => `Count: ${count()}`);
+
+// bindInnerHTML — updates innerHTML reactively (renders markup — trusted HTML only)
+bindInnerHTML(div, () => sanitize(content()));
 
 // bindAttr — updates an attribute reactively
 bindAttr(document.body, "data-theme", () => isDark() ? "dark" : "light");
@@ -307,9 +325,25 @@ Pages are HTML files in `src/pages/` with a `<page>` root element:
 
 | Attribute | Purpose |
 |---|---|
-| `route` | URL path for the hard router (required) |
+| `route` | URL path for the hard router. Derived from the file path when omitted. |
 | `title` | Page title used in `<title>` tag (optional, falls back to filename) |
 | `layout` | Wrap page body in a layout component (optional) |
+
+### Page Output Paths
+
+Output paths come from the source **file path**, not the `route` attribute:
+
+| Source | Output |
+|---|---|
+| `src/pages/index.html` | `dist/index.html` |
+| `src/pages/about.html` | `dist/about/index.html` |
+| `src/pages/blog.html` (route `/blog/:slug`) | `dist/blog/index.html` |
+
+A parameterized page produces one static file, so a plain static server returns 404 for `/blog/hello`.
+
+### `<main>` Guard
+
+If a page body has no `<main>` element, the compiler wraps the body in `<main>` and warns. Add `<main>` explicitly to control structure.
 
 ### `<head>` Block
 
@@ -317,11 +351,15 @@ Pages can include a `<head>` block inside `<page>`. The compiler merges it with 
 
 - `<meta charset="UTF-8">` — always present
 - `<meta name="viewport">` — always present
-- `<title>` — from `title` attr, user `<title>`, or derived from filename
+- `<title>` — from the `title` attr, or derived from the filename
 - `<link rel="stylesheet" href="/css/main.css">` — always present
 - User content — passed through as-is (meta tags, stylesheets, scripts, etc.)
 
 If no `<head>` block is provided, the compiler generates a minimal one with essentials.
+
+Because user lines pass through verbatim, declaring your own `<meta charset>`, `<meta name="viewport">`, or `<title>` produces a duplicate tag. Use the `title` attribute instead.
+
+Any `{{...}}` placeholders left over after directive processing are stripped from the output.
 
 ### Per-Page Stylesheets
 
@@ -392,6 +430,14 @@ Usage in a page (compiler substitutes `{{...}}` with attribute values):
   <FeatureCard icon="fa-star" title="Fast" description="Blazing speed" />
 </page>
 ```
+
+Rules for static components:
+
+- NEVER create a `.ts` file for a static component.
+- Attributes are **not** copied onto the rendered root element — a component cannot read its own usage attributes at runtime. Pass data through tokens (build time) or shared signals (runtime).
+- A `name` attribute is safe: the resolved component name lives in a reserved internal attribute, so `<Greeting name="World" />` expands correctly and substitutes `{{name}}`.
+- `<slot></slot>`, `<slot/>`, and `<slot />` are replaced with the usage-site inner content.
+- Nested expansion is capped at 500 iterations; exceeding it errors on a likely circular reference.
 
 ### Dynamic Components
 
@@ -523,9 +569,10 @@ function __mount_Chat(el: HTMLElement, ctx: TinyFxContext): any {
   const inst = mountComponent(ChatModule, el, ctx);
   if (!inst) return null;
 
+  const __nodes_chat_each_0 = new Map<string, NodeRecord_chat_each_0>();
   const __each_chat_each_0 = el.querySelector<HTMLElement>("[data-each='chat_each_0']");
   if (__each_chat_each_0) {
-    effect(() => __reconcile_chat_each_0(__each_chat_each_0, inst.messages(), ctx));
+    effect(() => __reconcile_chat_each_0(__each_chat_each_0, inst.messages(), ctx, __nodes_chat_each_0));
   }
 
   return inst;
@@ -535,15 +582,17 @@ function __mount_Chat(el: HTMLElement, ctx: TinyFxContext): any {
 Critical scoping rule:
 - Wrappers use `el.querySelector(...)`, **not** `document.querySelector(...)`, so each component instance wires its own subtree.
 
+Note: `mountComponent`, `__registerInstance`, and `__destroyNode` are emitted **into** `tinyfx.gen.ts`, not imported from the runtime. The runtime does export `registerInstance`/`destroyNode`, but generated glue stays self-contained so unused runtime code is not bundled.
+
 ## Directives
 
 ### `<each>`
 
 Supported `of` forms:
-- Signal call: `items()`
-- Plain expression: `items`
-- Integer count: `10`
-- Range: `1..5`
+- Signal call: `items()` — reactive, re-renders on `.set()`
+- Plain expression: `items` — renders once (compiler warns)
+- Integer count: `10` — renders once, `0..10`
+- Range: `1..5` — renders once
 
 ```html
 <each of="messages()" as="message" key="id">
@@ -551,9 +600,28 @@ Supported `of` forms:
 </each>
 ```
 
+Required and optional attributes:
+- `of` — required, loop source
+- `as` — required, loop variable name
+- `key` — optional. When missing the compiler **warns** and falls back to index keys, which are not stable under reordering. Always prefer a real backend identity field such as `id`.
+- Any other attribute (e.g. `class`) is copied onto the generated `data-each` container.
+
+Binding syntax:
+- `{{item.field}}` → `textContent` (escaped). Safe default for user data.
+- `{{{item.field}}}` → `innerHTML` (renders markup). Only for trusted or sanitized HTML.
+- Attribute bindings such as `class="{{item.kind}}"` always go through `setAttribute` and are escaped.
+
+Template diagnostics the compiler reports:
+- single braces `{expr}` — likely a typo for `{{expr}}`
+- `{expr}` in `of` — reported as an error
+- duplicate field — the same field bound on multiple elements; only the first updates
+- plain identifier source — renders once; use `items()` for reactivity
+
 Compiler behavior:
 - Replaces directive site with: `<div data-each="SITE_ID" ...></div>`
-- Generates `__create_*`, `__update_*`, and `__reconcile_*` functions
+- Emits item markup once into `<template id="fx-tmpl-SITE_ID">` at the end of `<body>`
+- Stamps tags inside the template with `data-fx="N"` indices
+- Generates `__create_*`, `__update_*`, and `__reconcile_*` functions that clone the template via `content.cloneNode(true)`
 - Signal sources use `effect()` for reconciliation; plain and range sources do not
 
 Layout note:
@@ -648,11 +716,15 @@ type HttpError =
   | { kind: "timeout"; url: string; timeout: number }
   | { kind: "parse"; message: string; url: string };
 
-// Type guards
+// Type guards (import from "@tinyfx/runtime")
 isHttpError(err);     // HTTP error (4xx, 5xx)
 isTimeoutError(err);  // Request timeout
 isParseError(err);    // JSON parse failure
 ```
+
+Retries apply to non-HTTP failures (network, timeout, parse) and `5xx` responses. `4xx` responses are never retried, and a cancelled request is never retried.
+
+Response parsing is driven by `Content-Type`: `application/json` → parsed JSON (empty body → `undefined`), `text/*` → raw text, anything else → text when readable.
 
 ## Lib Folder and Alias Rules
 
@@ -665,11 +737,12 @@ src/lib/
 └── utils/      # Shared utility functions (formatBytes, truncateName, etc.)
 ```
 
-Alias requirements:
+Alias requirements (declared in `tsconfig.json` and passed to esbuild as `--alias`):
 - `@models/*` -> `src/lib/models/*`
 - `@dto/*` -> `src/lib/dto/*`
 - `@state/*` -> `src/lib/state/*`
 - `@services/*` -> `src/lib/services/*`
+- `@utils/*` -> `src/lib/utils/*`
 
 ```typescript
 import { User } from "@models/user.model";
@@ -807,7 +880,7 @@ Generated file locations:
 
 ## Files Agents Must Not Edit
 
-- `src/tinyfx.gen.ts` (generated, overwritten each build)
+- `src/tinyfx.gen.ts` (generated during build, deleted after bundling)
 - `dist/` (build output)
 - `target/` (Rust build output)
 - `node_modules/` (dependency output)
@@ -828,6 +901,7 @@ Generated file locations:
 - ALWAYS set `<each key="...">` to an existing field from real data
 - NEVER invent a synthetic key field that does not exist
 - For backend records, use backend identity fields (`id`, `uuid`, etc.)
+- ALWAYS use `{{item.field}}` for user-controlled text and `{{{item.field}}}` only for trusted HTML
 
 ### DOM Scoping
 - NEVER use `document.querySelector(...)` inside component class logic

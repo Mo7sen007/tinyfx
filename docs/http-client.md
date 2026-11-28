@@ -122,6 +122,18 @@ try {
 }
 ```
 
+## Response Parsing
+
+The client decides how to read the body from the response `Content-Type`:
+
+| `Content-Type` | Result |
+|---|---|
+| `application/json` | Parsed JSON. An empty body resolves to `undefined`. |
+| `text/*` | Raw text |
+| anything else | Text if readable, otherwise `undefined` |
+
+A JSON parse failure throws a `parse` error.
+
 ## Error Handling
 
 The client throws a discriminated union for all error cases. Check the `kind` field:
@@ -151,8 +163,10 @@ try {
 const http = createHttp({
   baseUrl: "/api",
   retries: 2,       // retry up to 2 times (3 attempts total)
-  retryDelay: 500,  // initial delay in ms, multiplied by attempt number
+  retryDelay: 500,  // base delay in ms; the n-th retry waits retryDelay * n
 });
 ```
 
-Only network errors and 5xx responses are retried. 4xx errors are not retried.
+Retries apply to non-HTTP failures (network errors, timeouts, and parse errors) and to `5xx` responses. `4xx` responses are never retried.
+
+Aborted requests are not retried: an `AbortSignal` cancellation propagates immediately.
