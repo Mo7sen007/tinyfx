@@ -75,6 +75,8 @@ Windows, so Rust is no longer required to use TinyFX.
 - HTTP requests cancelled by the caller were retried, delaying cancellation by
   `retryDelay * attempts` per attempt.
 - `cargo clippy -D warnings` and `cargo fmt --check` are clean.
+- CI pins the Rust toolchain (`rust-toolchain.toml`) so lint output does not
+  drift with new stable releases, and lints the Windows code paths from Linux.
 
 ### Removed
 
