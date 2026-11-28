@@ -4,7 +4,7 @@
 //!
 //! This module emits per-site helper functions and wiring statements.
 
-use super::codegen::{mustache_capture_re, qualify_expr, DirectiveContext, LoopSource, TsBuffer};
+use super::codegen::{DirectiveContext, LoopSource, TsBuffer, mustache_capture_re, qualify_expr};
 use super::each::{BindingKind, EachSite, KeyStrategy, TemplateBinding};
 
 /// Generate helper functions for one `<each>` site.
@@ -373,9 +373,15 @@ fn emit_binding_writes(site: &EachSite, item_var: &str, prefix: Option<&str>, bu
         };
 
         match &binding.kind {
-            BindingKind::TextContent => {
+            BindingKind::Text => {
                 buf.line(&format!(
                     "{}.textContent = String({}.{});",
+                    field_ref, item_var, binding.field
+                ));
+            }
+            BindingKind::Html => {
+                buf.line(&format!(
+                    "{}.innerHTML = String({}.{});",
                     field_ref, item_var, binding.field
                 ));
             }
@@ -484,7 +490,6 @@ fn escape_ts_template_literal(input: &str) -> String {
         .replace("\\${String", "${String")
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,7 +508,7 @@ mod tests {
             bindings: vec![TemplateBinding {
                 field: "title".to_string(),
                 fx_index: 1,
-                kind: BindingKind::TextContent,
+                kind: BindingKind::Text,
                 attr_template: None,
             }],
             dynamic_component_names: Vec::new(),
@@ -546,8 +551,11 @@ mod tests {
 
         assert!(code.contains("interface NodeRecord_index_each_0"));
         // Node map IS emitted for Page context — module-level singleton
-        assert!(code
-            .contains("const __nodes_index_each_0 = new Map<string, NodeRecord_index_each_0>();"));
+        assert!(
+            code.contains(
+                "const __nodes_index_each_0 = new Map<string, NodeRecord_index_each_0>();"
+            )
+        );
         assert!(code.contains("function __reconcile_index_each_0"));
         // Reconcile does NOT accept nodes map parameter for Page context
         assert!(!code.contains("__nodes_index_each_0: Map"));
@@ -592,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn codegen_uses_template_cloning_instead_of_innerhtml() {
+    fn codegen_uses_template_cloning_not_container_innerhtml() {
         let site = mk_site(LoopSource::Signal("items".to_string()), KeyStrategy::Index);
         let mut buf = TsBuffer::new();
         generate_each_helpers(
@@ -602,9 +610,13 @@ mod tests {
         );
         let code = buf.build();
 
+        // Template items are created via cloneNode, not innerHTML injection.
         assert!(code.contains("document.getElementById(\"fx-tmpl-index_each_0\")"));
         assert!(code.contains("__tmpl.content.cloneNode(true) as DocumentFragment"));
-        assert!(!code.contains("innerHTML"));
+        assert!(!code.contains("container.innerHTML"));
+        // `{{field}}` bindings write escaped text, never markup.
+        assert!(code.contains(".textContent = String("));
+        assert!(!code.contains(".innerHTML = String("));
     }
 
     #[test]
@@ -619,8 +631,11 @@ mod tests {
         let code = buf.build();
 
         assert!(code.contains("const __sel_title = \"[data-fx=\\\"1\\\"]\";"));
-        assert!(code
-            .contains("el.matches(__sel_title) ? el : el.querySelector<HTMLElement>(__sel_title)"));
+        assert!(
+            code.contains(
+                "el.matches(__sel_title) ? el : el.querySelector<HTMLElement>(__sel_title)"
+            )
+        );
         assert!(!code.contains(":nth-child"));
     }
 
@@ -690,7 +705,6 @@ mod tests {
             kind: BindingKind::Attribute("class".to_string()),
             attr_template: Some("message {{own}}".to_string()),
         }];
-
 
         let mut buf = TsBuffer::new();
         generate_each_helpers(
