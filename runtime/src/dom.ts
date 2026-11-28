@@ -10,7 +10,10 @@ import { effect, type EffectHandle } from "./signals";
 /**
  * Binds an element's text content to a reactive getter.
  *
- * @param el - The DOM element whose text content should be updated
+ * The getter's return value is set as `textContent`, so HTML entities are
+ * escaped automatically. Use {@link bindInnerHTML} when the value is markup.
+ *
+ * @param el - The DOM element whose textContent should be updated
  * @param get - A reactive getter that returns the next text value
  * @returns An {@link EffectHandle} — calling it stops the binding
  *
@@ -23,6 +26,29 @@ import { effect, type EffectHandle } from "./signals";
 export function bindText(el: HTMLElement, get: () => unknown): EffectHandle {
   return effect(() => {
     el.textContent = String(get());
+  });
+}
+
+/**
+ * Binds an element's inner HTML to a reactive getter.
+ *
+ * The getter's return value is set as `innerHTML`, so HTML strings are rendered
+ * as markup. Only use this when the value is trusted or sanitized HTML.
+ * For plain text, use {@link bindText} instead.
+ *
+ * @param el - The DOM element whose innerHTML should be updated
+ * @param get - A reactive getter that returns the next HTML string
+ * @returns An {@link EffectHandle} — calling it stops the binding
+ *
+ * @example
+ * const content = signal("<strong>hello</strong>");
+ * const dispose = bindInnerHTML(div, () => content());
+ * // later:
+ * dispose();
+ */
+export function bindInnerHTML(el: HTMLElement, get: () => unknown): EffectHandle {
+  return effect(() => {
+    el.innerHTML = String(get());
   });
 }
 

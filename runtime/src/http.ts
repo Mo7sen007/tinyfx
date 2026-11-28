@@ -1,2 +1,9 @@
 export { createHttp } from "./http/http";
-export type { HttpConfig } from "./http/data";
+export { isHttpError, isTimeoutError, isParseError } from "./http/data";
+export type {
+  HttpConfig,
+  HttpError,
+  RequestOptions,
+  RequestInterceptor,
+  ResponseInterceptor,
+} from "./http/data";

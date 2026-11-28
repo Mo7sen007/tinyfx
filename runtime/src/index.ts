@@ -1,8 +1,20 @@
 // @tinyfx/runtime — barrel export
 export { signal, effect, type EffectHandle } from "./signals";
 export { registerInstance, destroyNode } from "./each";
-export { bindText, bindAttr, bindClass } from "./dom";
-export { createHttp } from "./http";
+export { bindText, bindInnerHTML, bindAttr, bindClass } from "./dom";
+export {
+  createHttp,
+  isHttpError,
+  isTimeoutError,
+  isParseError,
+} from "./http";
+export type {
+  HttpConfig,
+  HttpError,
+  RequestOptions,
+  RequestInterceptor,
+  ResponseInterceptor,
+} from "./http";
 
 // New decoupled APIs
 export { registerComponent, getComponentFactory, mountComponentByName, mountComponentsIn, mountComponents } from "./registry";

@@ -152,9 +152,14 @@ export function createHttp(config: HttpConfig = {}) {
           return undefined as T;
         }
       } catch (err) {
-        // Retry logic for network errors or 5xx errors
+        // Retry logic for network errors or 5xx errors.
+        //
+        // A user-initiated abort must never be retried: the signal stays
+        // aborted, so retrying only delays the cancellation by
+        // `retryDelay * attempts` per attempt.
+        const userAborted = options.signal?.aborted === true;
         const is5xx = isHttpError(err) && err.status >= 500 && err.status < 600;
-        const shouldRetry = attempts < maxAttempts && (!isHttpError(err) || is5xx);
+        const shouldRetry = attempts < maxAttempts && !userAborted && (!isHttpError(err) || is5xx);
 
         if (shouldRetry) {
           await sleep(retryDelay * attempts);

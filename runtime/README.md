@@ -1,27 +1,29 @@
 # @tinyfx/runtime
 
-The TinyFX browser runtime: signals, DOM helpers, typed HTTP, router lifecycle utilities, and dynamic registration APIs.
+The TinyFX browser runtime: signals, DOM helpers, a typed HTTP client, router lifecycle utilities, and component/page registration APIs.
+
+Used together with the `tinyfx` compiler, but the modules are plain ESM and can be imported directly.
+
+## Install
+
+```sh
+npm install @tinyfx/runtime
+```
 
 ## Features
 
 - Signals (`signal`, `effect`)
-- DOM binding helpers (`bindText`, `bindAttr`, `bindClass`)
+- DOM binding helpers (`bindText`, `bindInnerHTML`, `bindAttr`, `bindClass`)
 - Instance management (`registerInstance`, `destroyNode`)
 - Typed HTTP client (`createHttp`) with discriminated error types
 - Router helpers (`getParam`, `getParams`, `navigate`, `goBack`)
 - Lifecycle hooks (`onMount`, `onDestroy`)
 - Lightweight `TinyFxContext` (`params`, `navigate`)
-- Dynamic component registration (`registerComponent`, `getComponentFactory`, `mountComponentByName`, `mountComponentsIn`, `mountComponents`)
-- Dynamic page registration (`registerPage`, `getPageModule`, `runPageInit`)
+- Component registration (`registerComponent`, `getComponentFactory`, `mountComponentByName`, `mountComponentsIn`)
+- Page registration (`registerPage`, `getPageModule`, `runPageInit`)
 - Mount state tracking (`markMounted`, `isMounted`)
 - Path matching (`matchPath`, `splitPath`, `RouteDef`)
 - Unified initialization (`init`)
-
-## Installation
-
-```sh
-npm install @tinyfx/runtime
-```
 
 ## Usage
 
@@ -42,28 +44,32 @@ count.set(count() + 1);
 ### DOM Bindings
 
 ```ts
-import { signal, bindText, bindClass, bindAttr } from "@tinyfx/runtime";
+import { signal, bindText, bindInnerHTML, bindClass, bindAttr } from "@tinyfx/runtime";
 
 const count = signal(0);
 const isActive = signal(false);
+const html = signal("<strong>hi</strong>");
 
-const el = document.getElementById("counter");
-const btn = document.querySelector("button");
-
-if (el && btn) {
-  bindText(el, () => `Count: ${count()}`);
-  bindClass(btn, "active", () => isActive());
-  bindAttr(btn, "disabled", () => count() > 10);
-}
+bindText(el, () => `Count: ${count()}`);      // escaped text
+bindInnerHTML(div, () => html());             // renders markup — trusted input only
+bindClass(btn, "active", () => isActive());
+bindAttr(btn, "disabled", () => count() > 10);
 ```
+
+Every helper returns an `EffectHandle`. Call it to stop the binding.
 
 ### HTTP Client
 
 ```ts
-import { createHttp } from "@tinyfx/runtime";
+import { createHttp, isHttpError } from "@tinyfx/runtime";
 
-const http = createHttp({ baseUrl: "/api" });
-const users = await http.get<{ id: number; name: string }[]>("/users");
+const http = createHttp({ baseUrl: "/api", timeout: 5000, retries: 1 });
+
+try {
+  const users = await http.get<{ id: number; name: string }[]>("/users");
+} catch (err) {
+  if (isHttpError(err)) console.error(err.status, err.statusText);
+}
 ```
 
 ### TinyFxContext
@@ -77,117 +83,111 @@ export function init(_el: HTMLElement, ctx: TinyFxContext) {
 }
 ```
 
-### Router + Lifecycle Hooks
+### Lifecycle Hooks
 
 ```ts
 import { onMount, onDestroy } from "@tinyfx/runtime";
 
-onMount(() => {
-  console.log("mounted");
-});
-
-onDestroy(() => {
-  console.log("destroyed");
-});
+onMount(() => console.log("mounted"));
+onDestroy(() => console.log("leaving"));
 ```
 
 ### Component Registration
 
 ```ts
-import { registerComponent, getComponentFactory, mountComponentByName } from "@tinyfx/runtime";
+import { registerComponent, mountComponentByName } from "@tinyfx/runtime";
 
 registerComponent("MyButton", (el, ctx) => {
   el.addEventListener("click", () => console.log("clicked"));
   return { el };
 });
 
-// Later, mount by name
-const factory = getComponentFactory("MyButton");
-if (factory) {
-  mountComponentByName("MyButton", someElement, ctx);
-}
+const el = document.querySelector<HTMLElement>("[data-component='MyButton']");
+if (el) mountComponentByName("MyButton", el, ctx);
 ```
+
+The compiler generates this registration automatically for dynamic components. Call it by hand only when mounting HTML you inserted at runtime.
 
 ### Page Registration
 
 ```ts
-import { registerPage, getPageModule, runPageInit } from "@tinyfx/runtime";
+import { registerPage } from "@tinyfx/runtime";
 
 registerPage("/", {
   init(_el, _ctx) {
     console.log("home page loaded");
   },
 });
-
-// Later, retrieve and run
-const page = getPageModule("/");
-if (page) {
-  runPageInit("/", ctx);
-}
 ```
 
 ### Initialization
 
-The compiler-generated `tinyfx.gen.ts` calls `init()` automatically. You typically do not need to call it yourself.
+`tinyfx.gen.ts` calls `init()` automatically. You normally do not call it yourself.
 
 ```ts
 import { init } from "@tinyfx/runtime";
 
-init({ routes, setupDirectives });
+const ctx = init({ routes, setupDirectives });
 ```
 
 ## API Overview
 
 ### Reactivity
-- `signal<T>(value: T)` — creates a reactive signal; call to read, `.set()` to write
-- `effect(fn)` — registers a reactive effect; returns `EffectHandle` for cleanup
-- `registerInstance(el, instance)` — registers a mounted component instance
-- `destroyNode(el)` — destroys a component and all nested components
+
+- `signal<T>(value)` — callable state; read with `sig()`, write with `sig.set(v)`
+- `effect(fn)` — tracks signal reads, returns an `EffectHandle`
+- `registerInstance(el, instance)` — register a mounted instance
+- `destroyNode(el)` — destroy an instance and its nested components
 
 ### DOM Bindings
-- `bindText(el, source)` — binds text content reactively
-- `bindAttr(el, attr, source)` — binds an attribute reactively
-- `bindClass(el, className, source)` — binds a class toggle reactively
+
+- `bindText(el, get)` — sets `textContent` (escaped)
+- `bindInnerHTML(el, get)` — sets `innerHTML` (renders markup)
+- `bindAttr(el, attr, get)` — sets an attribute
+- `bindClass(el, cls, get)` — toggles a class
 
 ### HTTP
-- `createHttp(config?)` — creates a typed HTTP client
+
+- `createHttp(config?)` — typed client with `get`, `post`, `put`, `patch`, `del`, `delete`
+- `isHttpError(err)` / `isTimeoutError(err)` / `isParseError(err)` — error type guards
+- Types: `HttpConfig`, `RequestOptions`, `HttpError`, `RequestInterceptor`, `ResponseInterceptor`
 
 ### Router
-- `getParam(name)` — gets a single route parameter
-- `getParams()` — gets all route parameters
-- `navigate(path)` — triggers full browser navigation
-- `goBack()` — goes back in browser history
-- `matchPath(def, segments)` — matches a RouteDef against path segments
-- `splitPath(pathname)` — splits a pathname into segments
+
+- `getParam(name)`, `getParams()`
+- `navigate(path)`, `goBack()`
+- `matchPath(def, segments)`, `splitPath(pathname)`
 
 ### Lifecycle
-- `onMount(fn)` — registers a mount callback
-- `onDestroy(fn)` — registers a destroy callback
+
+- `onMount(fn)`, `onDestroy(fn)`
 
 ### Component Registry
-- `registerComponent(name, factory)` — registers a dynamic component factory
-- `getComponentFactory(name)` — retrieves a registered component factory
-- `mountComponentByName(name, el, ctx)` — mounts a single component by name
-- `mountComponentsIn(root, ctx, names?)` — mounts components in a subtree
-- `mountComponents(ctx, root?)` — mounts all components in a root element
+
+- `registerComponent(name, factory)`
+- `getComponentFactory(name)`
+- `mountComponentByName(name, el, ctx)`
+- `mountComponentsIn(root, ctx, names?)`
+- `mountComponents(ctx, root?)` — **deprecated**, use `mountComponentsIn()`
 
 ### Page Registry
-- `registerPage(route, module)` — registers a page module
-- `getPageModule(route)` — retrieves a registered page module
-- `runPageInit(route, ctx)` — runs page init if registered
+
+- `registerPage(path, module)`
+- `getPageModule(path)`
+- `runPageInit(path, ctx)`
 
 ### Mount State
-- `markMounted(el)` — marks an element as mounted (returns true on first call)
-- `isMounted(el)` — checks if an element has been mounted
+
+- `markMounted(el)` — returns `true` on first call, `false` if already mounted
+- `isMounted(el)`
 
 ### Bootstrap
-- `init(config)` — unified bootstrap entry point
+
+- `init(config)` — returns `TinyFxContext | null`
 
 ### Types
-- `TinyFxContext` — type for page/component context
-- `RouteMap`, `RouteMeta` — routing collection types
-- `RouteDef` — route definition for matching
-- `InitConfig` — init configuration type
+
+- `TinyFxContext`, `RouteMap`, `RouteMeta`, `RouteDef`, `InitConfig`, `EffectHandle`
 
 ## License
 
