@@ -36,10 +36,7 @@ where
     // If any job returned an error, propagate the first one we encounter.
     let mut ok_vals = Vec::with_capacity(results.len());
     for r in results {
-        match r {
-            Ok(v) => ok_vals.push(v),
-            Err(e) => return Err(e),
-        }
+        ok_vals.push(r?);
     }
 
     Ok(ok_vals)

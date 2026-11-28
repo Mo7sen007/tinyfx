@@ -22,9 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # The toolchain comes from rust-toolchain.toml, which rustup picks up
+      # automatically. Pinning it keeps clippy output stable across releases.
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -35,6 +34,15 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --manifest-path compiler/Cargo.toml --all-targets -- -D warnings
+
+      # Lint the `#[cfg(windows)]` code paths from Linux so a Windows-only
+      # regression is caught in the faster job too.
+      - name: Clippy (windows target)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo clippy --manifest-path compiler/Cargo.toml \
+            --target x86_64-pc-windows-gnu --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --manifest-path compiler/Cargo.toml
@@ -72,12 +80,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Playwright does not support Ubuntu 26.04, which `ubuntu-latest`
+        # currently resolves to. Pin the LTS the browsers are built for.
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.93.0
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -112,10 +122,13 @@ jobs:
         env:
           TINYFX_BIN: ${{ github.workspace }}/compiler/target/debug/tinyfx${{ runner.os == 'Windows' && '.exe' || '' }}
 
-      - name: Upload report
+      - name: Upload failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ matrix.os }}
-          path: tests/e2e/playwright-report
+          # The reporter is `list`, so no HTML report is generated. Traces and
+          # screenshots land in test-results/.
+          name: playwright-results-${{ matrix.os }}
+          path: tests/e2e/test-results
+          if-no-files-found: ignore
           retention-days: 7

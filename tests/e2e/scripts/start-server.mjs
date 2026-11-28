@@ -38,7 +38,15 @@ const MIME = {
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit", ...options });
+    const child = spawn(command, args, {
+      stdio: "inherit",
+      // Windows cannot execute a `.cmd`/`.bat` shim through CreateProcessW.
+      // Spawning `npm.cmd` without a shell fails with EINVAL, so batch files
+      // go through cmd.exe. Arguments here are static, so this is not an
+      // injection surface.
+      shell: isWindows && /\.(cmd|bat)$/i.test(command),
+      ...options,
+    });
     child.on("error", reject);
     child.on("exit", (code) => {
       if (code === 0) resolve();

@@ -1,0 +1,6 @@
+# Pinned toolchain so `cargo fmt --check` and `clippy -D warnings` behave the
+# same locally and in CI. Without a pin, a new stable release can introduce
+# lints that fail a build nobody changed.
+[toolchain]
+channel = "1.93.0"
+components = ["rustfmt", "clippy"]

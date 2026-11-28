@@ -38,7 +38,7 @@ fn normalize_path(path: &std::path::Path) -> PathBuf {
             },
             None => raw.to_string(),
         };
-        return PathBuf::from(stripped.to_lowercase());
+        PathBuf::from(stripped.to_lowercase())
     }
 
     #[cfg(not(windows))]
